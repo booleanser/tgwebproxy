@@ -1,11 +1,17 @@
 # Telegram WEB proxy: the wire protocol
 
-Telegram Desktop 7.1 (21 Aug 2026) added a proxy type called **WEB**. Telegram
-published only the client half. This document is the server-side
-specification, recovered from the client sources and verified by the relay in
-this repository. Every rule below is something the client enforces; where it
-matters, the tdesktop symbol that enforces it is named so you can check it
-yourself.
+Telegram Desktop 7.1 (21 Aug 2026) added a proxy type called **WEB**. This
+document is the server-side specification, recovered from the client sources
+and verified by the relay in this repository. Every rule below is something the
+client enforces; where it matters, the tdesktop symbol that enforces it is
+named so you can check it yourself.
+
+Telegram later published a proof-of-concept server,
+[telegramdesktop/tproxy-server](https://github.com/telegramdesktop/tproxy-server),
+with a protocol document of its own. Everything here has been cross-checked
+against it: the frame format, the limits and the capability vectors agree.
+Where the two describe different things, this document says so — the reference
+server defines its own page-to-server carrier, which no client requires.
 
 Sources (tdesktop, branch `dev`, `Telegram/SourceFiles/mtproto/`):
 
@@ -114,10 +120,11 @@ The page must:
    WebSocket message to `postMessage`.
 
 The client delivers one frame per native message and waits for the injected
-script's acknowledgement before sending the next (`kWriteTimeout` 10 s). The
-first binary message the page posts back must be exactly one `Welcome` frame
-(§6). A server that emits one frame per WebSocket message satisfies this by
-construction.
+script's acknowledgement before sending the next (`kWriteTimeout` 10 s). In the
+other direction a native message may carry a batch: the reference relay packs
+up to 4096 frames into one and its page forwards the message whole. The first
+binary message the page posts back must still be exactly one `Welcome` frame
+(§6).
 
 Optional control messages from the page: `{"t":"status","state":S}` with `S`
 one of `connecting`, `reconnecting`, `connected`, `failed`; the first two extend
@@ -148,8 +155,12 @@ counters) and `{t:"close"}`. Note the init name differs from the WebView one.
 
 Consequences for the server: the bridge page must be framable from a
 `http://127.0.0.1:<port>` origin, so do not send `X-Frame-Options` or a CSP
-`frame-ancestors` that excludes it. Because the iframe is same-origin with the
-proxy domain, the WebSocket's `Origin` is still `https://<host>` in both modes.
+`frame-ancestors` that excludes it.
+
+Do not authenticate the `Origin` header. A native WebView may omit it, and a
+non-browser peer can forge any value, so it proves nothing either way — the
+capability is what authenticates. Telegram's reference relay removed its own
+origin check for exactly this reason.
 
 The handshake timeout on this path is `kWelcomeTimeout` 30 s.
 
@@ -295,6 +306,7 @@ not from the client:
 - [ ] Bridge page: both carriers, `tproxy-android-init` with nonce, `tproxy-init` with port
 - [ ] No `frame-ancestors` / `X-Frame-Options` that blocks `http://127.0.0.1:*`
 - [ ] `Welcome` first, empty, alone
+- [ ] Do not gate the WebSocket upgrade on `Origin`
 - [ ] Never send `Open`, `Hello`, `Pong`, `AuthChallenge`, `AuthResponse`
 - [ ] Never exceed the client's window; never send empty `Data`
 - [ ] Decrypt the obfuscated2 prefix with the 16-byte secret; route by DC id

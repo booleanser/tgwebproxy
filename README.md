@@ -2,12 +2,18 @@
 
 Server for the **WEB** proxy type introduced in Telegram Desktop 7.1.
 
-Telegram shipped the client half of a new transport: the app runs a hidden
-WebView, loads a page from your domain over ordinary HTTPS, and tunnels
-multiplexed MTProto traffic through that page's WebSocket. To an observer the
-connection is a browser visiting a web site. Telegram has not published a
-server. This is one, and [PROTOCOL.md](PROTOCOL.md) is the specification we
-recovered from the client sources to build it.
+Telegram shipped a new transport: the app runs a hidden WebView, loads a page
+from your domain over ordinary HTTPS, and tunnels multiplexed MTProto traffic
+through that page. To an observer the connection is a browser visiting a web
+site.
+
+Telegram also published a proof-of-concept server,
+[telegramdesktop/tproxy-server](https://github.com/telegramdesktop/tproxy-server).
+This is an independent implementation with different trade-offs — see
+[Compared to the reference server](#compared-to-the-reference-server).
+[PROTOCOL.md](PROTOCOL.md) is the specification recovered from the client
+sources here, cross-checked against the reference server's own protocol
+document.
 
 ```
 Telegram Desktop ──hidden WebView──► bridge page (served by this relay)
@@ -139,11 +145,11 @@ something you would plausibly host on that domain.
 | `internal/twin` | a Telegram Desktop stand-in that enforces the client's rules |
 | `e2e` | the whole stack over real TLS against the twin |
 
-The design follows one principle: the client is unforgiving, so the relay
-must be too. A single unexpected frame makes Telegram Desktop drop the whole
-transport, so the relay reserves window credit before it reads from a data
-centre, emits exactly one frame per WebSocket message, and refuses at compile
-time to send any frame type the client has no handler for.
+The design follows one principle: the client is unforgiving, so the relay must
+be too. A single unexpected frame makes Telegram Desktop drop the whole
+transport — every stream in it, not just the offending one. So the relay
+reserves window credit before it reads from a data centre, and refuses to send
+any frame type the client has no handler for.
 
 ## Development
 
@@ -156,12 +162,45 @@ tdesktop, covers the handshake in both directions, the flow-control rules,
 the indistinguishability of the gate, and an end-to-end run over TLS against
 the client twin.
 
+## Compared to the reference server
+
+Telegram's [tproxy-server](https://github.com/telegramdesktop/tproxy-server) is
+the reference implementation, and it is the one to read if you want the
+protocol from the source. It is also a proof of concept with **no license
+file**, which means no one may legally redistribute or fork it.
+
+The two answer different questions. The reference relay terminates the carrier
+and hands the demultiplexed streams to a **stock official MTProxy running
+beside it**; its installer builds MTProxy from a pinned commit, installs Caddy,
+four systemd units and nftables rules, and targets x86_64 Debian or Ubuntu.
+This relay speaks obfuscated2 itself and dials the data centres directly, so it
+is one static binary with no companion processes.
+
+| | this relay | tproxy-server |
+|---|---|---|
+| License | MIT | none (all rights reserved) |
+| Data-centre leg | built in | delegated to a stock MTProxy |
+| Needs Caddy/nginx | no, ACME built in | yes, Caddy owns 443 |
+| Deployment | any Go target, Docker | x86_64 Debian/Ubuntu installer |
+| Carriers | WebSocket | WebSocket, HTTP long poll, and per-stream lanes |
+| Frame batching | one frame per message | up to 4096 frames per message |
+| Cover site | static directory or built-in | static directory or loopback upstream |
+| Secrets | one, several with a config file | up to 32 profiles |
+
+Where the reference is ahead, it is ahead for good reasons: the HTTP long-poll
+carriers keep working where WebSocket does not, and batching costs it nothing.
+Both are worth having here and neither is implemented yet.
+
 ## Status
 
 Deployed and verified end to end: the probe completes `req_pq_multi` against
 every production data centre through a live relay. The protocol was read off
-the `dev` branch of tdesktop at release 7.1.1 and may change; the codec is
-isolated in `internal/frame` for that reason.
+the `dev` branch of tdesktop at release 7.1.1, then checked against the
+reference server's `PROTOCOL.md`; the frame format, the limits and the
+capability vectors agree.
+
+Not yet driven by a running Telegram Desktop. The twin follows the client's
+source and the reference's specification, but it is still a twin.
 
 ## License
 
