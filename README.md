@@ -213,9 +213,24 @@ client, which is what makes handing out access with a bot practical: issue a
 labelled secret, watch what it uses, remove the line and `SIGHUP` when the
 subscription ends.
 
-The listener must be on the loopback — the relay refuses to start otherwise,
-and a test asserts these paths do not exist on 443. An admin endpoint on the
-public port would be a fingerprint that undoes the gate.
+The listener must be private — a loopback `host:port`, or a filesystem path
+taken as a Unix socket. Anything routable is refused at start-up, and a test
+asserts these paths do not exist on 443: an admin endpoint on the public port
+would be a fingerprint that undoes the gate.
+
+**In Docker, use the socket.** A container that binds its own loopback cannot
+have that port published, so `-p 127.0.0.1:9600:9600` reaches nothing. Put the
+socket on a bind-mounted directory instead:
+
+```toml
+[admin]
+listen = "/run/tgwebproxy/admin.sock"
+```
+
+```bash
+docker run ... -v /run/tgwebproxy:/run/tgwebproxy tgwebproxy -config /conf/relay.toml
+curl --unix-socket /run/tgwebproxy/admin.sock http://admin/metrics
+```
 
 At start-up the relay also checks itself and says so in the log: whether this
 host can reach a data centre at all, whether `behind_proxy` is set while
